@@ -1,22 +1,74 @@
 import FWCore.ParameterSet.Config as cms
 from Configuration.StandardSequences.Eras import eras
 from PhysicsTools.NanoAOD.common_cff import Var, ExtVar
+from FWCore.ParameterSet.VarParsing import VarParsing
 
 def LazyVar(expr, valtype, doc=None, precision=-1):
     return Var(expr, valtype, doc, precision, lazyEval=True)
 
+options = VarParsing("analysis")
+options.register(
+    "tupleOutputFile",
+    "perfTuple.root",
+    VarParsing.multiplicity.singleton,
+    VarParsing.varType.string,
+    "Output ROOT file written by TFileService",
+)
+options.register(
+    "nanoOutputFile",
+    "perfNano.root",
+    VarParsing.multiplicity.singleton,
+    VarParsing.varType.string,
+    "Output ROOT file written by NanoAODOutputModule",
+)
+options.register(
+    "globalTag",
+    "141X_mcRun4_realistic_v3",
+    VarParsing.multiplicity.singleton,
+    VarParsing.varType.string,
+    "CMSSW GlobalTag",
+)
+options.register(
+    "reportEvery",
+    100,
+    VarParsing.multiplicity.singleton,
+    VarParsing.varType.int,
+    "Print a Framework progress report every N events",
+)
+options.register(
+    "threads",
+    1,
+    VarParsing.multiplicity.singleton,
+    VarParsing.varType.int,
+    "Number of CMSSW worker threads (file-level batch parallelism is preferred)",
+)
+options.parseArguments()
+
+if options.threads < 1:
+    raise ValueError("threads must be at least 1")
+if options.reportEvery < 1:
+    raise ValueError("reportEvery must be at least 1")
+if not options.inputFiles and __name__ == "__main__":
+    raise RuntimeError(
+        "No input files were provided. Pass inputFiles=file1.root,file2.root to cmsRun."
+    )
 
 process = cms.Process("RESP", eras.Phase2C17I13M9)
 
 process.load('Configuration.StandardSequences.Services_cff')
 process.load("SimGeneral.HepPDTESSource.pythiapdt_cfi")
 process.load("FWCore.MessageLogger.MessageLogger_cfi")
-process.options   = cms.untracked.PSet( wantSummary = cms.untracked.bool(True), allowUnscheduled = cms.untracked.bool(False) )
-process.maxEvents = cms.untracked.PSet( input = cms.untracked.int32(-1))
-process.MessageLogger.cerr.FwkReport.reportEvery = 1
+process.options = cms.untracked.PSet(
+    wantSummary=cms.untracked.bool(True),
+    allowUnscheduled=cms.untracked.bool(False),
+    numberOfThreads=cms.untracked.uint32(options.threads),
+    numberOfStreams=cms.untracked.uint32(0),
+)
+process.maxEvents = cms.untracked.PSet(input=cms.untracked.int32(options.maxEvents))
+process.MessageLogger.cerr.FwkReport.reportEvery = options.reportEvery
 
 process.source = cms.Source("PoolSource",
-    fileNames = cms.untracked.vstring('file:inputs125X.root'),
+    fileNames = cms.untracked.vstring(options.inputFiles),
     inputCommands = cms.untracked.vstring("keep *", 
             "drop l1tPFClusters_*_*_*",
             "drop l1tPFTracks_*_*_*",
@@ -38,7 +90,7 @@ from RecoJets.JetProducers.ak4PFJets_cfi import ak4PFJets
 from RecoMET.METProducers.pfMet_cfi import pfMet
 
 from Configuration.AlCa.GlobalTag import GlobalTag
-process.GlobalTag = GlobalTag(process.GlobalTag, '141X_mcRun4_realistic_v3', '')
+process.GlobalTag = GlobalTag(process.GlobalTag, options.globalTag, '')
 
 # NOTE: we need this to avoid saving the stubs
 process.l1tTrackSelectionProducer.processSimulatedTracks = False
@@ -55,8 +107,9 @@ process.l1tPhase2GCTBarrelToCorrelatorLayer1Emulator = l1tPhase2GCTBarrelToCorre
 from L1Trigger.Phase2L1ParticleFlow.L1NNTauProducer_cff import l1tNNTauProducerPuppi
 process.l1tNNTauProducerPuppi = l1tNNTauProducerPuppi.clone()
 
-from L1Trigger.Phase2L1ParticleFlow.l1tMETPFProducer_cfi import l1tMETPFProducer
+from L1Trigger.Phase2L1ParticleFlow.l1tMETPFProducer_cfi import l1tMETPFProducer, l1tMETMLProducer
 process.l1tMETPFProducer = l1tMETPFProducer.clone()
+process.l1tMETMLProducer = l1tMETMLProducer.clone()
 
 
 process.extraPFStuff = cms.Task(
@@ -70,7 +123,8 @@ process.extraPFStuff = cms.Task(
         process.L1TLayer1TaskInputsTask,
         process.L1TLayer1Task,
         process.L1TLayer2EGTask,
-        process.l1tMETPFProducer)
+        process.l1tMETPFProducer,
+        process.l1tMETMLProducer)
 
 process.centralGen = cms.EDFilter("CandPtrSelector", src = cms.InputTag("genParticlesForMETAllVisible"), cut = cms.string("abs(eta) < 2.4"))
 process.barrelGen = cms.EDFilter("CandPtrSelector", src = cms.InputTag("genParticlesForMETAllVisible"), cut = cms.string("abs(eta) < 1.5"))
@@ -181,7 +235,7 @@ process.p = cms.Path(
         process.l1pfmetTable + process.l1pfmetCentralTable
         )
 process.p.associate(process.extraPFStuff)
-process.TFileService = cms.Service("TFileService", fileName = cms.string("perfTuple.root"))
+process.TFileService = cms.Service("TFileService", fileName = cms.string(options.tupleOutputFile))
 
 # for full debug:
 #process.out = cms.OutputModule("PoolOutputModule",
@@ -191,7 +245,7 @@ process.TFileService = cms.Service("TFileService", fileName = cms.string("perfTu
 #process.end = cms.EndPath(process.out)
 
 process.outnano = cms.OutputModule("NanoAODOutputModule",
-    fileName = cms.untracked.string("perfNano.root"),
+    fileName = cms.untracked.string(options.nanoOutputFile),
     SelectEvents = cms.untracked.PSet(SelectEvents = cms.vstring('p')),
     outputCommands = cms.untracked.vstring("drop *", "keep nanoaodFlatTable_*Table_*_*"),
     compressionLevel = cms.untracked.int32(4),
@@ -235,6 +289,10 @@ def addMult():
 
 def addCTL2Met():
     process.l1pfmetTable.mets.ctl2MET = cms.InputTag("l1tMETPFProducer","") 
+
+def addDeepMet():
+    process.l1pfmetTable.mets.DeepMET = cms.InputTag("l1tMETMLProducer")
+
 
 def addCHS():
     process.l1PuppiCharged = cms.EDFilter("L1TPFCandSelector",
@@ -840,6 +898,7 @@ def saveCands():
     monitorPerf("L1Puppi", "l1tLayer1:Puppi", saveCands=True)
     process.p += process.l1pfcandTable
 
+
 def saveGenCands():
     process.gencandTable = cms.EDProducer("L1PFCandTableProducer",
                                            commonSel = cms.string("pt > 0.0"),
@@ -852,3 +911,8 @@ def saveGenCands():
                                            ),
                                       )
     process.p += process.gencandTable
+
+addCTL2Met()
+addDeepMet()
+saveCands()
+saveGenCands()

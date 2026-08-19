@@ -67,8 +67,41 @@ In order to run the python configuration file on many events locally, a driver s
 ### Ntuple for trigger rate studies:
 
 ```
-cmsRun runPerformanceNTuple.py
+cmsRun runPerformanceNTuple.py \
+  inputFiles=root://eoscms.cern.ch//eos/cms/path/input.root \
+  tupleOutputFile=perfTuple_SAMPLE_job00000.root \
+  nanoOutputFile=perfNano_SAMPLE_job00000.root \
+  maxEvents=-1 threads=1
 ```
+
+For batch processing, sample definitions are kept in
+`performance_samples.json` at the FastPUPPI repository root. From that root
+(with the CMSSW runtime active), use the batch helper below. It only submits
+jobs when its explicit `submit` command is used:
+
+```
+./scripts/submit_performance.py list
+./scripts/submit_performance.py prepare 142x_qcd_pt15to3000_pu200 \
+  --work-dir performance_jobs/14_2_X_run \
+  --output-dir performance_jobs/14_2_X_production/output
+# Inspect performance_jobs/14_2_X_run/jobs.tsv and submit.sub first.
+./scripts/submit_performance.py submit --work-dir performance_jobs/14_2_X_run
+./scripts/submit_performance.py status --work-dir performance_jobs/14_2_X_run
+./scripts/submit_performance.py check --work-dir performance_jobs/14_2_X_run --root-check
+```
+
+Each selected sample is processed by exactly one job, using every ROOT file
+found below its manifest input directory. Mounted `/eos/cms/...` input paths
+are converted to `root://eoscms.cern.ch//eos/cms/...` URLs. MinBias and
+SingleNeutrino keep their manifest `max_events=500000` limit.
+
+`prepare` stages only the runner, cfg, input lists, submit file, and logs under
+`~/.fastpuppi_condor/<work-directory-name>` on AFS. `submit` and `status`
+explicitly select the normal `lxbatch/share` schedd pool. Tuple and Nano ROOT
+files are not returned through the Condor output sandbox: the runner uploads
+them directly from the worker to the selected EOS output directory with
+`xrdcp --posc --cksum adler32`. The output is already one tuple and one Nano
+file per sample, so no merge step is needed.
 
 The configuration of the various `Nano-AOD` flat tables is steered via inline customization functions. Have a look to the `runPerformanceNTuple.py` for the details (e.g. `python3 -i runPerformanceNTuple.py` and then print `process.p` and `process.extraPFStuff`).
 
